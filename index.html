@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>0xV4L — System Access</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #020c06;
+    --bg2: #041209;
+    --green: #00ff88;
+    --green-dim: #00cc6a;
+    --green-faint: rgba(0,255,136,0.08);
+    --cyan: #00e5ff;
+    --yellow: #ffe066;
+    --red: #ff4f6a;
+    --white: #e8f5e9;
+    --muted: #4a7c59;
+    --border: rgba(0,255,136,0.15);
+    --glow: 0 0 18px rgba(0,255,136,0.35);
+    --font: 'JetBrains Mono', monospace;
+  }
+
+  html, body {
+    width: 100%; min-height: 100vh;
+    background: var(--bg);
+    color: var(--white);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.6;
+    overflow-x: hidden;
+  }
+
+  /* Scanlines */
+  body::before {
+    content: '';
+    position: fixed; inset: 0; z-index: 9999;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.06) 2px,
+      rgba(0,0,0,0.06) 4px
+    );
+    pointer-events: none;
+  }
+
+  /* Grid bg */
+  body::after {
+    content: '';
+    position: fixed; inset: 0; z-index: 0;
+    background-image:
+      linear-gradient(rgba(0,255,136,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,255,136,0.03) 1px, transparent 1px);
+    background-size: 32px 32px;
+    pointer-events: none;
+  }
+
+  #root {
+    position: relative; z-index: 1;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 12px 40px;
+  }
+
+  /* ── HEADER ── */
+  .header {
+    width: 100%; max-width: 480px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 0 18px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 4px;
+    opacity: 0;
+    animation: fadeIn .4s ease forwards;
+  }
+  .whale { font-size: 22px; }
+  .header-title {
+    color: var(--green);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+  .header-title span { color: var(--muted); font-weight: 400; }
+  .dot-live {
+    margin-left: auto;
+    display: flex; align-items: center; gap: 6px;
+    font-size: 10px; color: var(--green); letter-spacing: .1em;
+  }
+  .dot-live::before {
+    content: '';
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--green);
+    box-shadow: var(--glow);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+
+  /* ── TERMINAL ── */
+  .terminal {
+    width: 100%; max-width: 480px;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 0 40px rgba(0,255,136,0.06), inset 0 0 0 1px rgba(255,255,255,0.03);
+    margin-top: 16px;
+    opacity: 0;
+    animation: slideUp .5s ease .2s forwards;
+  }
+
+  .terminal-bar {
+    background: rgba(0,255,136,0.05);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 14px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .tbar-dots { display: flex; gap: 6px; }
+  .tbar-dots span {
+    width: 10px; height: 10px; border-radius: 50%;
+  }
+  .tbar-dots span:nth-child(1) { background: #ff5f56; }
+  .tbar-dots span:nth-child(2) { background: #ffbd2e; }
+  .tbar-dots span:nth-child(3) { background: #27c93f; }
+  .tbar-label {
+    margin-left: auto;
+    font-size: 10px; color: var(--muted); letter-spacing: .1em;
+  }
+
+  .terminal-body {
+    padding: 16px 14px 20px;
+    min-height: 120px;
+  }
+
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 6px;
+    margin-bottom: 3px;
+    opacity: 0;
+  }
+  .line.visible { opacity: 1; }
+
+  .prompt { color: var(--green); user-select: none; flex-shrink: 0; }
+  .cmd    { color: var(--white); }
+  .flag   { color: var(--cyan); }
+  .val    { color: var(--yellow); }
+  .info   { color: var(--muted); }
+  .success{ color: var(--green); font-weight: 700; }
+  .error  { color: var(--red); }
+  .key    { color: var(--cyan); }
+  .str    { color: var(--yellow); }
+  .comment{ color: #3a6645; font-style: italic; }
+  .whale-inline { color: var(--green); }
+  .indent { padding-left: 16px; }
+  .blank  { height: 8px; }
+
+  /* Cursor blink */
+  .cursor {
+    display: inline-block;
+    width: 8px; height: 14px;
+    background: var(--green);
+    vertical-align: middle;
+    margin-left: 2px;
+    animation: blink .9s step-end infinite;
+  }
+
+  /* ── REVEAL CARD ── */
+  .reveal-card {
+    width: 100%; max-width: 480px;
+    margin-top: 20px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: linear-gradient(135deg, rgba(0,255,136,0.04), rgba(0,229,255,0.03));
+    padding: 24px 20px;
+    text-align: center;
+    display: none;
+    box-shadow: 0 0 60px rgba(0,255,136,0.08);
+    animation: glowIn .8s ease forwards;
+  }
+  .reveal-card.show { display: block; }
+
+  .rc-tag {
+    font-size: 10px; letter-spacing: .18em;
+    color: var(--muted); text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+  .rc-name {
+    font-family: 'Space Mono', monospace;
+    font-size: clamp(28px, 7vw, 42px);
+    color: var(--green);
+    text-shadow: var(--glow);
+    letter-spacing: .05em;
+    line-height: 1.1;
+    margin-bottom: 6px;
+  }
+  .rc-subtitle {
+    font-size: 11px; color: var(--cyan);
+    letter-spacing: .12em; margin-bottom: 24px;
+  }
+
+  .rc-poem {
+    font-size: 13px; color: var(--white);
+    line-height: 2;
+    margin-bottom: 24px;
+  }
+  .rc-poem em {
+    color: var(--green-dim);
+    font-style: normal;
+    font-weight: 600;
+  }
+
+  /* While loop display */
+  .loop-block {
+    background: rgba(0,0,0,0.3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    text-align: left;
+    margin-bottom: 24px;
+    font-size: 12px;
+  }
+  .loop-line { margin-bottom: 4px; }
+  .loop-fn { color: var(--cyan); }
+  .loop-arg { color: var(--yellow); }
+  .loop-counter {
+    float: right;
+    color: var(--green);
+    font-size: 11px;
+    animation: countUp 1s ease forwards;
+    opacity: 0;
+  }
+
+  /* Docker inspect */
+  .inspect-block {
+    background: rgba(0,0,0,0.3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    text-align: left;
+    font-size: 12px;
+    margin-bottom: 24px;
+  }
+  .ib-row { display: flex; justify-content: space-between; margin-bottom: 6px; }
+  .ib-key { color: var(--cyan); }
+  .ib-val { color: var(--yellow); }
+  .ib-val.legendary { color: var(--green); text-shadow: var(--glow); font-weight: 700; }
+
+  .rc-footer {
+    font-size: 12px; color: var(--muted);
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+    line-height: 1.8;
+  }
+  .rc-footer strong {
+    color: var(--green);
+    display: block;
+    font-size: 16px;
+    margin-bottom: 4px;
+  }
+
+  /* Floating particles */
+  .particles { position: fixed; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
+  .particle {
+    position: absolute;
+    font-size: 16px;
+    opacity: 0;
+    animation: float linear infinite;
+  }
+
+  /* ── KEYFRAMES ── */
+  @keyframes fadeIn   { to { opacity: 1; } }
+  @keyframes slideUp  { from { opacity:0; transform: translateY(20px); } to { opacity:1; transform: translateY(0); } }
+  @keyframes blink    { 50% { opacity: 0; } }
+  @keyframes pulse    { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.5;transform:scale(1.3)} }
+  @keyframes glowIn   { from{opacity:0;transform:scale(.97)} to{opacity:1;transform:scale(1)} }
+  @keyframes countUp  { from{opacity:0;transform:translateY(4px)} to{opacity:1;transform:translateY(0)} }
+  @keyframes float {
+    0%   { opacity: 0; transform: translateY(100vh) rotate(0deg); }
+    10%  { opacity: .8; }
+    90%  { opacity: .6; }
+    100% { opacity: 0; transform: translateY(-10vh) rotate(360deg); }
+  }
+  @keyframes shimmer {
+    0%,100% { text-shadow: 0 0 8px rgba(0,255,136,.4); }
+    50%      { text-shadow: 0 0 24px rgba(0,255,136,.9), 0 0 48px rgba(0,255,136,.3); }
+  }
+  .rc-name { animation: shimmer 3s ease-in-out infinite; }
+</style>
+</head>
+<body>
+
+<div class="particles" id="particles"></div>
+
+<div id="root">
+
+  <header class="header">
+    <span class="whale">🐳</span>
+    <div>
+      <div class="header-title">Docker Engine <span>v26.1.4</span></div>
+      <div class="header-title" style="color:var(--muted);font-size:10px">secure-shell • encrypted</div>
+    </div>
+    <div class="dot-live">LIVE</div>
+  </header>
+
+  <div class="terminal">
+    <div class="terminal-bar">
+      <div class="tbar-dots"><span></span><span></span><span></span></div>
+      <div class="tbar-label">bash — 80×24</div>
+    </div>
+    <div class="terminal-body" id="tb">
+      <div class="cursor" id="initCursor"></div>
+    </div>
+  </div>
+
+  <div class="reveal-card" id="revealCard">
+    <div class="rc-tag">// access granted — root only 🔐</div>
+    <div class="rc-name">0xV4L</div>
+    <div class="rc-subtitle">the rarest variable in my source code</div>
+
+    <div class="rc-poem">
+      You're the only endpoint<br>
+      my heart keeps <em>pinging</em>,<br>
+      the packet I never want to lose,<br>
+      and the encrypted secret<br>
+      I'd never expose publicly.
+    </div>
+
+    <div class="loop-block">
+      <div class="loop-line"><span style="color:var(--green)">while</span><span style="color:var(--white)">(alive) {</span></div>
+      <div class="loop-line indent"><span class="loop-fn">protect</span><span style="color:var(--white)">(</span><span class="loop-arg">0xV4L</span><span style="color:var(--white)">);</span></div>
+      <div class="loop-line indent"><span class="loop-fn">appreciate</span><span style="color:var(--white)">(</span><span class="loop-arg">0xV4L</span><span style="color:var(--white)">);</span></div>
+      <div class="loop-line indent"><span class="loop-fn">celebrate</span><span style="color:var(--white)">(</span><span class="loop-arg">0xV4L</span><span style="color:var(--white)">);</span>
+        <span class="loop-counter" id="loopCounter">∞ iterations</span>
+      </div>
+      <div class="loop-line"><span style="color:var(--white)">}</span></div>
+    </div>
+
+    <div class="inspect-block">
+      <div style="color:var(--muted);font-size:10px;margin-bottom:10px">$ docker inspect 0xV4L</div>
+      <div class="ib-row"><span class="ib-key">"status"</span><span class="ib-val">"absolutely_amazing"</span></div>
+      <div class="ib-row"><span class="ib-key">"visibility"</span><span class="ib-val">"private"</span></div>
+      <div class="ib-row"><span class="ib-key">"access"</span><span class="ib-val">"restricted"</span></div>
+      <div class="ib-row"><span class="ib-key">"rarity"</span><span class="ib-val legendary">"legendary" ✨</span></div>
+    </div>
+
+    <div class="rc-footer">
+      <strong>🎂 Happy Birthday</strong>
+      Only trusted users can resolve the alias 🔐🐳
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── SCRIPT LINES ──────────────────────────────────────────
+const lines = [
+  // docker run
+  { parts: [{t:'prompt',v:'$ '},{t:'cmd',v:'docker run'},{t:'flag',v:' --name='},  {t:'val',v:'v4l_3r13-core'}], delay: 0 },
+  { parts: [{t:'indent',v:'  '},{t:'flag',v:'--env '},{t:'val',v:'BDAY=ON'}], delay: 0 },
+  { parts: [{t:'indent',v:'  '},{t:'flag',v:'--restart='},{t:'val',v:'always'},{t:'cmd',v:' 🎂'}], delay: 0 },
+  { blank: true },
+  // init
+  { parts: [{t:'info',v:'> Initializing secure container...'}], delay: 0 },
+  { parts: [{t:'info',v:'> Encrypting sensitive data...'}], delay: 0 },
+  { parts: [{t:'info',v:'> Access level: '},{t:'success',v:'ROOT ONLY 🔐'}], delay: 0 },
+  { blank: true },
+  // celebrate.sh
+  { parts: [{t:'prompt',v:'$ '},{t:'cmd',v:'sudo ./celebrate.sh'},{t:'flag',v:' --target='},{t:'val',v:'0xV4L'}], delay: 0 },
+  { blank: true },
+  { parts: [{t:'success',v:'[INFO]'},{t:'info',v:' Loading hidden entity...'}], delay: 0 },
+  { parts: [{t:'success',v:'[INFO]'},{t:'info',v:' Establishing emotional connection...'}], delay: 0 },
+  { parts: [{t:'success',v:'[SUCCESS]'},{t:'cmd',v:' Process attached 💙'}], delay: 0 },
+  { blank: true },
+  // notice
+  { parts: [{t:'comment',v:'> System notice:'}], delay: 0 },
+  { parts: [{t:'comment',v:'> Hidden object detected.'}], delay: 0 },
+  { parts: [{t:'comment',v:'> Only trusted users can resolve the alias. 🔐'}], delay: 0 },
+];
+
+const tb = document.getElementById('tb');
+const initCursor = document.getElementById('initCursor');
+
+let lineIndex = 0;
+const BASE_DELAY = 320; // ms between lines
+
+function renderLine(data) {
+  const el = document.createElement('div');
+  el.className = 'line';
+
+  if (data.blank) {
+    el.className = 'line blank visible';
+    return el;
+  }
+
+  data.parts.forEach(p => {
+    const s = document.createElement('span');
+    s.className = p.t === 'indent' ? '' : p.t;
+    s.textContent = p.v;
+    if (p.t === 'indent') s.style.display = 'inline-block';
+    el.appendChild(s);
+  });
+  return el;
+}
+
+function typeNextLine() {
+  if (lineIndex >= lines.length) {
+    // Remove cursor, show card
+    initCursor.remove();
+    showRevealCard();
+    return;
+  }
+
+  const data = lines[lineIndex];
+  lineIndex++;
+
+  // Remove cursor, append line, re-add cursor
+  const existing = tb.querySelector('.cursor');
+  if (existing) existing.remove();
+
+  const el = renderLine(data);
+  tb.appendChild(el);
+
+  // Trigger visibility (tiny delay for transition feel)
+  requestAnimationFrame(() => el.classList.add('visible'));
+
+  // Re-add cursor
+  const cur = document.createElement('div');
+  cur.className = 'cursor';
+  tb.appendChild(cur);
+
+  // Scroll to bottom
+  tb.scrollTop = tb.scrollHeight;
+
+  // Delay: longer for cmd lines, shorter for info
+  const isCmd = data.parts && data.parts[0]?.t === 'prompt';
+  const delay = data.blank ? BASE_DELAY * 0.4 : isCmd ? BASE_DELAY * 1.4 : BASE_DELAY;
+
+  setTimeout(typeNextLine, delay);
+}
+
+// ── START ──
+setTimeout(typeNextLine, 600);
+
+// ── REVEAL ──
+function showRevealCard() {
+  const card = document.getElementById('revealCard');
+  card.classList.add('show');
+
+  // Trigger loop counter
+  setTimeout(() => {
+    document.getElementById('loopCounter').style.animation = 'countUp .6s ease forwards';
+  }, 400);
+
+  // Launch particles
+  launchParticles();
+}
+
+// ── PARTICLES ──
+const emojis = ['🎂','🎉','💙','🐳','✨','💚','🔐','🎁','⚡'];
+function launchParticles() {
+  const container = document.getElementById('particles');
+  let count = 0;
+  const max = 22;
+
+  const interval = setInterval(() => {
+    if (count >= max) { clearInterval(interval); return; }
+    count++;
+
+    const p = document.createElement('div');
+    p.className = 'particle';
+    p.textContent = emojis[Math.floor(Math.random() * emojis.length)];
+    p.style.left = Math.random() * 100 + 'vw';
+    p.style.animationDuration = (4 + Math.random() * 5) + 's';
+    p.style.animationDelay = (Math.random() * 2) + 's';
+    p.style.fontSize = (12 + Math.random() * 14) + 'px';
+    container.appendChild(p);
+
+    setTimeout(() => p.remove(), 9000);
+  }, 200);
+}
+</script>
+</body>
+</html>
